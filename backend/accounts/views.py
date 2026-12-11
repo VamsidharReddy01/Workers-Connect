@@ -118,6 +118,11 @@ class SendSignupOtpView(APIView):
         # SECURITY FIX #10: Reset attempt counter when new OTP is generated
         cache.set(f'signup_otp_attempts:{email}', 0, timeout=OTP_EXPIRY_SECONDS)
 
+        # Log OTP to developer console
+        print(f"\n=======================================================", flush=True)
+        print(f" [OTP VERIFICATION CODE] For: {email} | Code: {otp}", flush=True)
+        print(f"=======================================================\n", flush=True)
+
         try:
             send_mail(
                 subject='Workers Bridge signup OTP',
@@ -128,6 +133,16 @@ class SendSignupOtpView(APIView):
             )
         except Exception as exc:
             logger.error('Failed to send OTP email to %s: %s', email, exc)
+            if settings.DEBUG:
+                security_logger.warning(
+                    'OTP email delivery failed (DEBUG mode fallback) for email=%s err=%s',
+                    email, exc,
+                )
+                return Response({
+                    'message': 'If this email is eligible, an OTP has been sent.',
+                    'debug_otp': otp,
+                }, status=status.HTTP_200_OK)
+
             return Response(
                 {'error': 'Failed to send OTP email. Please check the email server configuration or try again later.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR

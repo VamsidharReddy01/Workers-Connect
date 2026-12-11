@@ -1,4 +1,10 @@
 import type {
+  AdminAnalyticsData,
+  AdminDashboardData,
+  AdminPerformanceData,
+  AdminSearchResult,
+  AdminTrackingData,
+  AuditLogItem,
   AuthResponse,
   Booking,
   BookingStatus,
@@ -222,6 +228,13 @@ export const api = {
     const suffix = status ? `?status=${encodeURIComponent(status)}` : '';
     return request<{ list: Booking[] }>(`/api/workers/bookings/my/${suffix}`, {}, token);
   },
+  cancelBooking(token: string, bookingId: number) {
+    return request<Booking>(
+      `/api/workers/bookings/${bookingId}/cancel/`,
+      { method: 'PATCH' },
+      token,
+    );
+  },
   createReview(token: string, bookingId: number, rating: number, feedback: string) {
     return request<{ id: number }>(
       `/api/workers/bookings/${bookingId}/review/`,
@@ -288,6 +301,142 @@ export const api = {
     return request<Message>(
       `/api/workers/conversations/${conversationId}/messages/`,
       { method: 'POST', body: JSON.stringify({ text }) },
+      token,
+    );
+  },
+
+  // Admin Endpoints
+  adminLogin(usernameOrEmail: string, password: string) {
+    return request<AuthResponse>('/api/admin/auth/login/', {
+      method: 'POST',
+      body: JSON.stringify({ username: usernameOrEmail, password }),
+    });
+  },
+  adminDashboard(token: string) {
+    return request<AdminDashboardData>('/api/admin/dashboard/', {}, token);
+  },
+  adminUsers(token: string, params: { search?: string; role?: string; status?: string } = {}) {
+    const query = new URLSearchParams();
+    if (params.search) query.set('search', params.search);
+    if (params.role) query.set('role', params.role);
+    if (params.status) query.set('status', params.status);
+    const suffix = query.toString() ? `?${query}` : '';
+    return request<{ list: User[]; count: number }>(`/api/admin/users/${suffix}`, {}, token);
+  },
+  adminUserDetail(token: string, userId: number) {
+    return request<{
+      user: User;
+      bookings: Booking[];
+      tickets: SupportTicket[];
+      activity_logs: AuditLogItem[];
+    }>(`/api/admin/users/${userId}/`, {}, token);
+  },
+  adminToggleUserActive(token: string, userId: number) {
+    return request<{ message: string; user: User }>(
+      `/api/admin/users/${userId}/toggle-active/`,
+      { method: 'PATCH' },
+      token,
+    );
+  },
+  adminWorkers(
+    token: string,
+    params: { search?: string; category?: string; availability?: string } = {},
+  ) {
+    const query = new URLSearchParams();
+    if (params.search) query.set('search', params.search);
+    if (params.category) query.set('category', params.category);
+    if (params.availability) query.set('availability', params.availability);
+    const suffix = query.toString() ? `?${query}` : '';
+    return request<{ list: WorkerProfile[]; count: number }>(
+      `/api/admin/workers/${suffix}`,
+      {},
+      token,
+    );
+  },
+  adminWorkerDetail(token: string, workerId: number) {
+    return request<{ profile: WorkerProfile; bookings: Booking[] }>(
+      `/api/admin/workers/${workerId}/`,
+      {},
+      token,
+    );
+  },
+  adminToggleWorkerActive(token: string, workerId: number, type: 'account' | 'online' = 'account') {
+    return request<{ message: string; profile: WorkerProfile }>(
+      `/api/admin/workers/${workerId}/toggle-active/`,
+      { method: 'PATCH', body: JSON.stringify({ type }) },
+      token,
+    );
+  },
+  adminRequests(token: string, params: { status?: string; search?: string } = {}) {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.search) query.set('search', params.search);
+    const suffix = query.toString() ? `?${query}` : '';
+    return request<{ list: Booking[]; count: number }>(`/api/admin/requests/${suffix}`, {}, token);
+  },
+  adminRequestDetail(token: string, bookingId: number) {
+    return request<Booking>(`/api/admin/requests/${bookingId}/`, {}, token);
+  },
+  adminUpdateRequestStatus(token: string, bookingId: number, status: string, reason?: string) {
+    return request<{ message: string; booking: Booking }>(
+      `/api/admin/requests/${bookingId}/status/`,
+      { method: 'PATCH', body: JSON.stringify({ status, reason }) },
+      token,
+    );
+  },
+  adminTracking(token: string) {
+    return request<AdminTrackingData>('/api/admin/tracking/', {}, token);
+  },
+  adminTickets(token: string, params: { status?: string; search?: string } = {}) {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.search) query.set('search', params.search);
+    const suffix = query.toString() ? `?${query}` : '';
+    return request<{ list: SupportTicket[]; count: number }>(
+      `/api/admin/tickets/${suffix}`,
+      {},
+      token,
+    );
+  },
+  adminTicketDetail(token: string, ticketId: number) {
+    return request<SupportTicket>(`/api/admin/tickets/${ticketId}/`, {}, token);
+  },
+  adminUpdateTicket(
+    token: string,
+    ticketId: number,
+    data: { status?: string; admin_note?: string },
+  ) {
+    return request<{ message: string; ticket: SupportTicket }>(
+      `/api/admin/tickets/${ticketId}/update/`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+      token,
+    );
+  },
+  adminAnalytics(token: string, range = '30d') {
+    return request<AdminAnalyticsData>(`/api/admin/analytics/?range=${range}`, {}, token);
+  },
+  adminPerformance(token: string) {
+    return request<AdminPerformanceData>('/api/admin/performance/', {}, token);
+  },
+  adminActivityLogs(
+    token: string,
+    params: { action?: string; entity?: string; search?: string } = {},
+  ) {
+    const query = new URLSearchParams();
+    if (params.action) query.set('action', params.action);
+    if (params.entity) query.set('entity', params.entity);
+    if (params.search) query.set('search', params.search);
+    const suffix = query.toString() ? `?${query}` : '';
+    return request<{ list: AuditLogItem[]; count: number }>(
+      `/api/admin/activity-logs/${suffix}`,
+      {},
+      token,
+    );
+  },
+  adminGlobalSearch(token: string, query: string) {
+    return request<{ results: AdminSearchResult[]; count: number }>(
+      `/api/admin/search/?q=${encodeURIComponent(query)}`,
+      {},
       token,
     );
   },

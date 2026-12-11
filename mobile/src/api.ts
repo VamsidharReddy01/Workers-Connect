@@ -216,6 +216,13 @@ export const api = {
     const suffix = status ? `?status=${encodeURIComponent(status)}` : '';
     return request<{ list: Booking[] }>(`/api/workers/bookings/my/${suffix}`, {}, token);
   },
+  cancelBooking(token: string, bookingId: number) {
+    return request<Booking>(
+      `/api/workers/bookings/${bookingId}/cancel/`,
+      { method: 'PATCH' },
+      token,
+    );
+  },
   createReview(token: string, bookingId: number, rating: number, feedback: string) {
     return request<{ id: number }>(
       `/api/workers/bookings/${bookingId}/review/`,

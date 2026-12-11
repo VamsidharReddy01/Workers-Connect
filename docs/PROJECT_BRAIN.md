@@ -73,6 +73,8 @@ WorkersBridge is a full-stack platform connecting local skilled service workers 
 - **UI Integration**:
   - Web Customer Dashboard: Worker cards render `📍 Location • X.X km away`; worker detail panel shows distance.
   - Mobile Customer Home: Worker cards and booking cards render `📍 Location • X.X km away`.
+  - **Live Dynamic Distance Calculation in Booking**: As soon as customer clicks "Use current service location" or enters/edits an address, Haversine distance from the worker to the captured service coordinates is dynamically recalculated and shown in real time (e.g. `• 0.8 km away` / `• 1 km away`) along with a dedicated Distance callout card.
+  - **"Nearby" Filter**: Dedicated `[ 📍 Nearby ]` chip/button on Web and Mobile that queries with customer coordinates, sorts workers with closest distance first, and supports radius presets (`< 5 km`, `< 10 km`, `< 25 km`, `< 50 km`, `All Nearby`).
 
 ### 4. Worker vs Customer Signup & Role Provisioning
 - **Endpoints**:
@@ -82,3 +84,12 @@ WorkersBridge is a full-stack platform connecting local skilled service workers 
 - **UI Differentiation**:
   - **Worker Signup**: Highlights **"Wanna Join as Worker?"**, displaying a distinct Pro Worker badge, primary trade selector, service base location with GPS geocoding, and green/emerald professional accent styling.
   - **Customer Signup**: Displays Customer account creation with a prominent `"Wanna Join as Worker?"` switcher banner to allow service providers to easily register.
+
+### 5. Customer Booking Cancellation
+- **Endpoint**: `PATCH /api/workers/bookings/<booking_id>/cancel/` (and `POST`)
+- **Permission & Security**: Only the customer who created the booking can cancel it; status transitions to `cancelled`. Cannot cancel already completed/declined/cancelled bookings.
+- **Worker Notification**: Automatically sends push notification to the assigned worker that the customer cancelled the request.
+- **UI Integration**:
+  - **Web**: "Cancel Request" / "Cancel Booking" buttons on both the `BookingsScreen` and `CustomerDashboard` recent bookings list with confirmation dialogs.
+  - **Mobile**: "Cancel Booking Request" / "Cancel Booking" danger button on `CustomerBookingDetailScreen` with native confirmation alerts.
+

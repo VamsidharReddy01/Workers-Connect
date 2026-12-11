@@ -13,6 +13,11 @@ export type User = {
   location_updated_at?: string | null;
   location_source?: string | null;
   profile_photo_url?: string | null;
+  is_active?: boolean;
+  is_staff?: boolean;
+  is_superuser?: boolean;
+  date_joined?: string;
+  last_login?: string | null;
 };
 
 export type AuthResponse = {
@@ -105,6 +110,7 @@ export type Booking = {
   status: BookingStatus;
   status_display: string;
   has_review: boolean;
+  review?: { id: number; rating: number; feedback?: string; created_at?: string } | null;
   conversation_id: number | null;
   created_at: string;
   updated_at: string;
@@ -144,3 +150,166 @@ export type Coordinates = {
   latitude: number;
   longitude: number;
 };
+
+export type AdminDashboardData = {
+  kpis: {
+    total_users: number;
+    total_customers: number;
+    total_workers: number;
+    active_requests: number;
+    completed_requests: number;
+    cancelled_requests: number;
+    active_tickets: number;
+    total_jobs: number;
+  };
+  metrics: {
+    requests_today: number;
+    requests_this_week: number;
+    requests_this_month: number;
+    completion_rate: number;
+    avg_acceptance_time_minutes: number;
+    avg_completion_time_minutes: number;
+    available_workers: number;
+    busy_workers: number;
+    offline_workers: number;
+  };
+  recent_requests: Booking[];
+};
+
+export type AdminWorkerMarker = {
+  id: number;
+  user_id: number;
+  name: string;
+  category: string;
+  price: string;
+  rating: number;
+  latitude: number;
+  longitude: number;
+  location_name: string;
+  availability: 'available' | 'busy' | 'offline';
+  is_online: boolean;
+  phone_number: string;
+  current_job?: {
+    id: number;
+    service_category: string;
+    status: BookingStatus;
+    status_display: string;
+    customer_name: string;
+    address: string;
+    service_latitude?: number | null;
+    service_longitude?: number | null;
+  } | null;
+};
+
+export type AdminActiveRequestMarker = {
+  id: number;
+  service_category: string;
+  customer_name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  status: BookingStatus;
+  status_display: string;
+};
+
+export type AdminTrackingData = {
+  workers: AdminWorkerMarker[];
+  active_requests: AdminActiveRequestMarker[];
+  counts: {
+    total: number;
+    available: number;
+    busy: number;
+    offline: number;
+  };
+};
+
+export type AuditLogItem = {
+  id: number;
+  admin: number | null;
+  admin_username: string;
+  admin_email: string;
+  action: string;
+  entity: string;
+  entity_id: string;
+  description: string;
+  ip_address: string;
+  created_at: string;
+};
+
+export type AdminCategoryStat = {
+  category: string;
+  count: number;
+  completed: number;
+  completion_rate: number;
+  revenue: string;
+};
+
+export type AdminDailyTrend = {
+  label: string;
+  total: number;
+  completed: number;
+  cancelled: number;
+};
+
+export type AdminAnalyticsData = {
+  range: string;
+  requests: {
+    total: number;
+    completed: number;
+    cancelled: number;
+    active: number;
+    completion_rate: number;
+    daily_trend: AdminDailyTrend[];
+  };
+  workers: {
+    total: number;
+    active: number;
+    available: number;
+    jobs_completed: number;
+    jobs_cancelled: number;
+    avg_rating: number;
+  };
+  users: {
+    total: number;
+    new: number;
+    active: number;
+    requests_per_user: number;
+  };
+  categories: AdminCategoryStat[];
+};
+
+export type AdminTimingRecord = {
+  id: number;
+  service_category: string;
+  customer_name: string;
+  worker_name: string;
+  status: BookingStatus;
+  status_display: string;
+  created_at: string;
+  completed_at: string;
+  acceptance_minutes: number;
+  completion_minutes: number;
+  sla_met: boolean;
+};
+
+export type AdminPerformanceData = {
+  summary: {
+    avg_acceptance_time_minutes: number;
+    avg_completion_time_minutes: number;
+    delayed_requests_count: number;
+    long_running_jobs_count: number;
+    overall_sla_compliance_rate: number;
+  };
+  timing_records: AdminTimingRecord[];
+  delayed_requests: Booking[];
+  long_running_jobs: Booking[];
+};
+
+export type AdminSearchResult = {
+  type: 'user' | 'worker' | 'request' | 'ticket';
+  id: number;
+  title: string;
+  subtitle: string;
+  link: string;
+};
+

@@ -6,6 +6,7 @@ class User(AbstractUser):
     ROLE_CHOICES = (
         ('worker', 'Worker'),
         ('customer', 'Customer'),
+        ('admin', 'Admin'),
     )
 
     role = models.CharField(
@@ -104,3 +105,27 @@ class SupportTicket(models.Model):
 
     def __str__(self):
         return f"Ticket #{self.id} - {self.subject}"
+
+
+class AuditLog(models.Model):
+    admin = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='admin_audit_logs',
+    )
+    action = models.CharField(max_length=100, db_index=True)
+    entity = models.CharField(max_length=50, db_index=True)
+    entity_id = models.CharField(max_length=50, blank=True, default='')
+    description = models.TextField(blank=True, default='')
+    ip_address = models.CharField(max_length=50, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        admin_name = self.admin.username if self.admin else 'System'
+        return f"[{self.created_at.strftime('%Y-%m-%d %H:%M')}] {admin_name} - {self.action} on {self.entity} #{self.entity_id}"
+

@@ -125,8 +125,22 @@ class UserSerializer(serializers.ModelSerializer):
             'location_updated_at',
             'profile_photo',
             'profile_photo_url',
+            'is_active',
+            'is_staff',
+            'is_superuser',
+            'date_joined',
+            'last_login',
         ]
-        read_only_fields = ['id', 'role', 'location_updated_at']
+        read_only_fields = [
+            'id',
+            'role',
+            'location_updated_at',
+            'is_active',
+            'is_staff',
+            'is_superuser',
+            'date_joined',
+            'last_login',
+        ]
         extra_kwargs = {'profile_photo': {'write_only': True, 'required': False}}
 
     def get_profile_photo_url(self, obj):

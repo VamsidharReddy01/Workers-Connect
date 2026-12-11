@@ -185,6 +185,43 @@ function extensionFromMime(mime: string) {
   return 'png';
 }
 
+function calculateHaversineDistance(
+  lat1?: number | string | null,
+  lon1?: number | string | null,
+  lat2?: number | string | null,
+  lon2?: number | string | null,
+): number | null {
+  if (lat1 == null || lon1 == null || lat2 == null || lon2 == null) return null;
+  const nLat1 = typeof lat1 === 'string' ? parseFloat(lat1) : Number(lat1);
+  const nLon1 = typeof lon1 === 'string' ? parseFloat(lon1) : Number(lon1);
+  const nLat2 = typeof lat2 === 'string' ? parseFloat(lat2) : Number(lat2);
+  const nLon2 = typeof lon2 === 'string' ? parseFloat(lon2) : Number(lon2);
+
+  if (isNaN(nLat1) || isNaN(nLon1) || isNaN(nLat2) || isNaN(nLon2)) return null;
+
+  const toRad = (v: number) => (v * Math.PI) / 180;
+  const R = 6371.0; // Earth mean radius in km
+  const dLat = toRad(nLat2 - nLat1);
+  const dLon = toRad(nLon2 - nLon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(nLat1)) * Math.cos(toRad(nLat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const clampedA = Math.min(1, Math.max(0, a));
+  const c = 2 * Math.atan2(Math.sqrt(clampedA), Math.sqrt(1 - clampedA));
+  const d = R * c;
+  return Math.round(d * 10) / 10;
+}
+
+function formatDistance(distanceKm?: number | string | null): string {
+  if (distanceKm == null) return '';
+  const num = typeof distanceKm === 'string' ? parseFloat(distanceKm) : Number(distanceKm);
+  if (isNaN(num)) return '';
+  if (num === 0) return '0 km away';
+  if (num > 0 && num < 0.1) return '< 0.1 km away';
+  const rounded = Math.round(num * 10) / 10;
+  return `${rounded} km away`;
+}
+
 function statusStyle(s: BookingStatus) {
   if (s === 'completed') return styles.statusAmber;
   if (s === 'cancelled' || s === 'declined') return styles.statusDanger;
@@ -915,6 +952,37 @@ function CustomerBookingDetailScreen({
     } catch (err) { showError('Could not submit review', err); }
   }
 
+  async function cancelBookingRequest() {
+    if (!booking) return;
+    const isPending = booking.status === 'requested';
+    const workerName = booking.worker.user.username;
+    const alertTitle = isPending ? 'Cancel Booking Request' : 'Cancel Booking';
+    const alertMsg = isPending
+      ? `Are you sure you want to cancel the request sent to ${workerName}?`
+      : `Are you sure you want to cancel your booking with ${workerName}?`;
+
+    Alert.alert(
+      alertTitle,
+      alertMsg,
+      [
+        { text: 'Keep Booking', style: 'cancel' },
+        {
+          text: 'Yes, Cancel',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const updated = await api.cancelBooking(session.accessToken, booking.id);
+              setBooking(updated);
+              Alert.alert('Booking Cancelled', 'Your request has been cancelled.');
+            } catch (err) {
+              showError('Could not cancel booking', err);
+            }
+          },
+        },
+      ],
+    );
+  }
+
   const statusMessages: Record<BookingStatus, string> = {
     requested: '⏳ Waiting for worker to accept your request...',
     accepted: '✅ Worker has accepted your request',
@@ -1003,6 +1071,17 @@ function CustomerBookingDetailScreen({
           <Text style={styles.sectionLabel}>BUDGET</Text>
           <Text style={styles.priceDisplay}>{money(booking.total_amount)}</Text>
         </View>
+
+        {/* Manage / Cancel Booking */}
+        {['requested', 'accepted', 'on_the_way', 'in_progress'].includes(booking.status) && (
+          <View style={styles.card}>
+            <Text style={styles.sectionLabel}>MANAGE BOOKING</Text>
+            <DangerButton
+              title={booking.status === 'requested' ? 'Cancel Booking Request' : 'Cancel Booking'}
+              onPress={cancelBookingRequest}
+            />
+          </View>
+        )}
 
         {/* Review */}
         {booking.status === 'completed' && !booking.has_review && (
@@ -1145,6 +1224,13 @@ function CustomerHome({
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
   const [availableOnly, setAvailableOnly] = useState(true);
+  const [nearbyFilter, setNearbyFilter] = useState(false);
+  const [radiusKm, setRadiusKm] = useState<number | ''>('');
+  const [customerLiveCoords, setCustomerLiveCoords] = useState<Coordinates | null>(
+    session.user.latitude && session.user.longitude
+      ? { latitude: Number(session.user.latitude), longitude: Number(session.user.longitude) }
+      : null,
+  );
   const [serviceCoordinates, setServiceCoordinates] = useState<Coordinates | null>(
     session.user.latitude && session.user.longitude
       ? { latitude: Number(session.user.latitude), longitude: Number(session.user.longitude) }
@@ -1162,6 +1248,22 @@ function CustomerHome({
     description: '',
   });
 
+  const workerLat = selectedWorker?.latitude ?? selectedWorker?.user?.latitude;
+  const workerLng = selectedWorker?.longitude ?? selectedWorker?.user?.longitude;
+
+  const liveDistance = useMemo(() => {
+    if (!selectedWorker) return null;
+    if (serviceCoordinates) {
+      return calculateHaversineDistance(
+        serviceCoordinates.latitude,
+        serviceCoordinates.longitude,
+        workerLat,
+        workerLng,
+      );
+    }
+    return selectedWorker.distance_km ?? null;
+  }, [selectedWorker, serviceCoordinates, workerLat, workerLng]);
+
   const loadBookings = useCallback(() => {
     api.customerBookings(session.accessToken).then((r) => setBookings(r.list)).catch(() => undefined);
   }, [session.accessToken]);
@@ -1172,12 +1274,22 @@ function CustomerHome({
   }, [loadBookings]);
 
   useEffect(() => {
-    const lat = session.user.latitude ? Number(session.user.latitude) : null;
-    const lng = session.user.longitude ? Number(session.user.longitude) : null;
-    api.nearbyWorkers({ category, search, availableOnly, lat, lng }, session.accessToken)
-      .then((r) => { setWorkers(r.list); setSelectedWorker((c) => c ?? r.list[0] ?? null); })
+    const lat = customerLiveCoords?.latitude ?? (session.user.latitude ? Number(session.user.latitude) : null);
+    const lng = customerLiveCoords?.longitude ?? (session.user.longitude ? Number(session.user.longitude) : null);
+    const radius = typeof radiusKm === 'number' ? radiusKm : undefined;
+
+    api
+      .nearbyWorkers({ category, search, availableOnly, lat, lng, radius }, session.accessToken)
+      .then((r) => {
+        let list = r.list;
+        if (nearbyFilter) {
+          list = [...list].sort((a, b) => (a.distance_km ?? 999999) - (b.distance_km ?? 999999));
+        }
+        setWorkers(list);
+        setSelectedWorker((c) => (c ? list.find((w) => w.id === c.id) ?? list[0] ?? null : list[0] ?? null));
+      })
       .catch((e) => showError('Could not load workers', e));
-  }, [availableOnly, category, search, session.accessToken, session.user.latitude, session.user.longitude]);
+  }, [availableOnly, category, customerLiveCoords, nearbyFilter, radiusKm, search, session.accessToken, session.user.latitude, session.user.longitude]);
 
   async function bookService() {
     if (!selectedWorker) return;
@@ -1219,18 +1331,38 @@ function CustomerHome({
       const coords = await requestDeviceLocation();
       setServiceCoordinates(coords);
       setServiceLocationSource('gps');
+      setCustomerLiveCoords(coords);
       setServiceLocationMessage('Finding your address...');
+
+      const newDistance = calculateHaversineDistance(
+        coords.latitude,
+        coords.longitude,
+        workerLat,
+        workerLng,
+      );
 
       try {
         const geo = await api.geocode({ latitude: coords.latitude, longitude: coords.longitude });
         if (geo.location_name) {
           setBookingForm((f) => ({ ...f, address: geo.location_name }));
-          setServiceLocationMessage('✓ Current service location captured');
+          setServiceLocationMessage(
+            newDistance != null
+              ? `✓ Current location captured • ${formatDistance(newDistance)}`
+              : '✓ Current service location captured',
+          );
         } else {
-          setServiceLocationMessage('✓ Current service location captured');
+          setServiceLocationMessage(
+            newDistance != null
+              ? `✓ Current location captured • ${formatDistance(newDistance)}`
+              : '✓ Current service location captured',
+          );
         }
       } catch {
-        setServiceLocationMessage('✓ Current service location captured');
+        setServiceLocationMessage(
+          newDistance != null
+            ? `✓ Current location captured • ${formatDistance(newDistance)}`
+            : '✓ Current service location captured',
+        );
       }
     } catch (error) {
       setServiceLocationMessage(error instanceof Error ? error.message : 'Service location was not saved.');
@@ -1249,11 +1381,41 @@ function CustomerHome({
         </View>
         <Input label="Search" value={search} onChangeText={setSearch} placeholder="Service, worker, or location" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-          <Pill label="All" active={!category} onPress={() => setCategory('')} />
+          <Pill label="All" active={!category && !nearbyFilter} onPress={() => { setCategory(''); setNearbyFilter(false); setRadiusKm(''); }} />
+          <Pill
+            label="📍 Nearby"
+            active={nearbyFilter}
+            onPress={async () => {
+              if (!nearbyFilter) {
+                if (!customerLiveCoords) {
+                  try {
+                    const coords = await requestDeviceLocation();
+                    setCustomerLiveCoords(coords);
+                  } catch {
+                    Alert.alert('Location required', 'Please enable location to find nearby workers.');
+                  }
+                }
+                setNearbyFilter(true);
+              } else {
+                setNearbyFilter(false);
+                setRadiusKm('');
+              }
+            }}
+          />
           {categories.slice(0, 8).map((item) => (
             <Pill key={item.category} label={item.category} active={category === item.category} onPress={() => setCategory(item.category)} />
           ))}
         </ScrollView>
+        {nearbyFilter && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.nearbyRadiusRow}>
+            <Text style={styles.nearbyLabel}>📍 Radius:</Text>
+            <Pill label="All Nearby" active={radiusKm === ''} onPress={() => setRadiusKm('')} />
+            <Pill label="< 5 km" active={radiusKm === 5} onPress={() => setRadiusKm(5)} />
+            <Pill label="< 10 km" active={radiusKm === 10} onPress={() => setRadiusKm(10)} />
+            <Pill label="< 25 km" active={radiusKm === 25} onPress={() => setRadiusKm(25)} />
+            <Pill label="< 50 km" active={radiusKm === 50} onPress={() => setRadiusKm(50)} />
+          </ScrollView>
+        )}
       </View>
 
       {workers.map((worker) => (
@@ -1265,10 +1427,10 @@ function CustomerHome({
             {(worker.location_name || worker.user.location) ? (
               <Text style={styles.muted}>
                 📍 {worker.location_name || worker.user.location}
-                {worker.distance_km != null ? ` • ${worker.distance_km} km` : ''}
+                {worker.distance_km != null ? ` • ${formatDistance(worker.distance_km)}` : ''}
               </Text>
             ) : worker.distance_km != null ? (
-              <Text style={styles.muted}>📏 {worker.distance_km} km away</Text>
+              <Text style={styles.muted}>📏 {formatDistance(worker.distance_km)}</Text>
             ) : null}
             <Text style={styles.rating}>⭐ {worker.rating} ({worker.total_reviews})</Text>
           </View>
@@ -1287,8 +1449,17 @@ function CustomerHome({
             {(selectedWorker.location_name || selectedWorker.user.location) && (
               <Text style={styles.muted}>
                 📍 {selectedWorker.location_name || selectedWorker.user.location}
-                {selectedWorker.distance_km != null ? ` • ${selectedWorker.distance_km} km away` : ''}
+                {liveDistance != null ? ` • ${formatDistance(liveDistance)}` : selectedWorker.distance_km != null ? ` • ${formatDistance(selectedWorker.distance_km)}` : ''}
               </Text>
+            )}
+            {liveDistance != null && (
+              <View style={styles.serviceDistanceCallout}>
+                <Text style={styles.serviceDistanceIcon}>📍</Text>
+                <View>
+                  <Text style={styles.serviceDistanceLabel}>Distance from worker</Text>
+                  <Text style={styles.serviceDistanceValue}>{formatDistance(liveDistance)}</Text>
+                </View>
+              </View>
             )}
             <Input label="Schedule" value={bookingForm.scheduled_at} onChangeText={(v) => setBookingForm((f) => ({ ...f, scheduled_at: v }))} placeholder="2026-08-08 18:30" />
             <Input
@@ -1794,6 +1965,14 @@ function GhostButton({ title, onPress }: { title: string; onPress: () => void })
   );
 }
 
+function DangerButton({ title, onPress, disabled }: { title: string; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable style={[styles.dangerButton, disabled && styles.disabled]} onPress={onPress} disabled={disabled}>
+      <Text style={styles.dangerButtonText}>{title}</Text>
+    </Pressable>
+  );
+}
+
 function Pill({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
   return (
     <Pressable style={[styles.pill, active && styles.pillActive]} onPress={onPress}>
@@ -2070,4 +2249,16 @@ const styles = StyleSheet.create({
   customerBadge: { alignSelf: 'flex-start', backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1, borderRadius: 4, color: palette.muted, fontSize: 10, fontWeight: '900', paddingHorizontal: 7, paddingVertical: 3, overflow: 'hidden' },
   joinWorkerBanner: { alignItems: 'center', backgroundColor: '#ECFDF5', borderColor: '#10B981', borderRadius: 8, borderStyle: 'dashed', borderWidth: 1, marginTop: 6, paddingHorizontal: 10, paddingVertical: 9 },
   joinWorkerBannerText: { color: '#047857', fontSize: 12, fontWeight: '800' },
+
+  // Service Distance & Nearby Filter
+  serviceDistanceCallout: { alignItems: 'center', backgroundColor: '#F0FDF4', borderColor: '#86EFAC', borderRadius: 10, borderWidth: 1, flexDirection: 'row', gap: 10, paddingHorizontal: 12, paddingVertical: 10, marginTop: 4 },
+  serviceDistanceIcon: { fontSize: 18 },
+  serviceDistanceLabel: { color: '#15803D', fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
+  serviceDistanceValue: { color: '#166534', fontSize: 16, fontWeight: '900' },
+  nearbyRadiusRow: { alignItems: 'center', flexDirection: 'row', gap: 8, marginTop: 8, paddingVertical: 2 },
+  nearbyLabel: { color: palette.muted, fontSize: 12, fontWeight: '900', marginRight: 2 },
+
+  // Danger Button
+  dangerButton: { alignItems: 'center', backgroundColor: '#FFF1F2', borderColor: '#FECDD3', borderRadius: 10, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12 },
+  dangerButtonText: { color: '#E11D48', fontSize: 14, fontWeight: '900' },
 });

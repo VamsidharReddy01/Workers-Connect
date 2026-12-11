@@ -36,6 +36,17 @@ import {
   Link,
   useNavigate,
 } from 'react-router-dom';
+import { AdminLayout } from './admin/AdminLayout';
+import { AdminLogin } from './admin/AdminLogin';
+import { AdminDashboardScreen } from './admin/AdminDashboardScreen';
+import { AdminRequestsScreen } from './admin/AdminRequestsScreen';
+import { AdminTrackingScreen } from './admin/AdminTrackingScreen';
+import { AdminUsersScreen } from './admin/AdminUsersScreen';
+import { AdminWorkersScreen } from './admin/AdminWorkersScreen';
+import { AdminTicketsScreen } from './admin/AdminTicketsScreen';
+import { AdminAnalyticsScreen } from './admin/AdminAnalyticsScreen';
+import { AdminPerformanceScreen } from './admin/AdminPerformanceScreen';
+import { AdminActivityLogsScreen } from './admin/AdminActivityLogsScreen';
 import { api } from './api';
 import type {
   AuthResponse,
@@ -51,6 +62,7 @@ import type {
   WorkerProfile,
   Coordinates,
 } from './types';
+import { calculateHaversineDistance, formatDistance } from './utils/location';
 
 const storedAccessKey = 'workersbridge.access';
 const storedRefreshKey = 'workersbridge.refresh';
@@ -100,7 +112,7 @@ function requestBrowserLocation(): Promise<Coordinates> {
         resolve(coords);
       },
       () => reject(new Error('Location permission denied or unavailable.')),
-      { enableHighAccuracy: true, maximumAge: 60000, timeout: 10000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
     );
   });
 }
@@ -193,19 +205,70 @@ function App() {
     return <div className="center-state">Preparing WorkersBridge...</div>;
   }
 
+  const isAdmin =
+    session?.user.role === 'admin' ||
+    Boolean((session?.user as any)?.is_staff) ||
+    Boolean((session?.user as any)?.is_superuser);
+
   return (
     <BrowserRouter>
       {notice && <div className={`toast ${notice.kind}`}>{notice.text}</div>}
-      {!session ? (
-        <AuthPage onAuthenticated={persistSession} />
-      ) : (
-        <AppShell
-          session={session}
-          onSession={updateSession}
-          onLogout={logout}
-          notify={notify}
+      <Routes>
+        {/* Admin Login Route */}
+        <Route
+          path="/admin/login"
+          element={
+            isAdmin && session ? (
+              <Navigate to="/admin/dashboard" replace />
+            ) : (
+              <AdminLogin onAuthenticated={persistSession} />
+            )
+          }
         />
-      )}
+
+        {/* Protected Admin Routes */}
+        <Route
+          path="/admin"
+          element={
+            isAdmin && session ? (
+              <AdminLayout user={session.user} token={session.accessToken} onLogout={logout} />
+            ) : (
+              <Navigate to="/admin/login" replace />
+            )
+          }
+        >
+          <Route index element={<Navigate to="dashboard" replace />} />
+          <Route path="dashboard" element={<AdminDashboardScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="requests" element={<AdminRequestsScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="tracking" element={<AdminTrackingScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="users" element={<AdminUsersScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="workers" element={<AdminWorkersScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="tickets" element={<AdminTicketsScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="analytics" element={<AdminAnalyticsScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="performance" element={<AdminPerformanceScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="activity-logs" element={<AdminActivityLogsScreen token={session?.accessToken || ''} notify={notify} />} />
+          <Route path="*" element={<Navigate to="dashboard" replace />} />
+        </Route>
+
+        {/* Customer & Worker Public and Authenticated App Routes */}
+        <Route
+          path="/*"
+          element={
+            !session ? (
+              <AuthPage onAuthenticated={persistSession} />
+            ) : isAdmin ? (
+              <Navigate to="/admin/dashboard" replace />
+            ) : (
+              <AppShell
+                session={session}
+                onSession={updateSession}
+                onLogout={logout}
+                notify={notify}
+              />
+            )
+          }
+        />
+      </Routes>
     </BrowserRouter>
   );
 }
@@ -353,17 +416,22 @@ function AuthPage({ onAuthenticated }: { onAuthenticated: (result: AuthResponse)
       </section>
 
       <section className="auth-panel">
-        <div className="auth-tabs">
-          <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
-            Login
-          </button>
-          <button
-            type="button"
-            className={mode === 'signup' ? 'active' : ''}
-            onClick={() => setMode('signup')}
-          >
-            Create account
-          </button>
+        <div className="auth-panel-top-row">
+          <div className="auth-tabs">
+            <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
+              Login
+            </button>
+            <button
+              type="button"
+              className={mode === 'signup' ? 'active' : ''}
+              onClick={() => setMode('signup')}
+            >
+              Create account
+            </button>
+          </div>
+          <Link to="/admin/login" className="admin-portal-badge-btn" title="Platform Administrator Portal">
+            <ShieldCheck size={14} /> <span>Admin Login</span>
+          </Link>
         </div>
 
         {mode === 'login' ? (
@@ -373,6 +441,11 @@ function AuthPage({ onAuthenticated }: { onAuthenticated: (result: AuthResponse)
             <button className="primary-action" disabled={loading}>
               {loading ? 'Signing in...' : 'Login'}
             </button>
+            <div className="admin-login-callout-row">
+              <Link to="/admin/login" className="admin-login-cta-link">
+                <ShieldCheck size={15} /> <span>Platform Administrator? <strong>Sign in to Admin Dashboard →</strong></span>
+              </Link>
+            </div>
           </form>
         ) : (
           <>
@@ -593,6 +666,13 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
   const [selectedCategory, setSelectedCategory] = useState('');
   const [search, setSearch] = useState('');
   const [availableOnly, setAvailableOnly] = useState(true);
+  const [nearbyFilter, setNearbyFilter] = useState(false);
+  const [radiusKm, setRadiusKm] = useState<number | ''>('');
+  const [customerLiveCoords, setCustomerLiveCoords] = useState<Coordinates | null>(
+    session.user.latitude && session.user.longitude
+      ? { latitude: Number(session.user.latitude), longitude: Number(session.user.longitude) }
+      : null,
+  );
   const [bookings, setBookings] = useState<Booking[]>([]);
 
   // Service Location States
@@ -611,6 +691,23 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
   const [isCapturingLocation, setIsCapturingLocation] = useState(false);
   const navigate = useNavigate();
 
+  // Dynamic live distance to selected worker
+  const workerLat = selectedWorker?.latitude ?? selectedWorker?.user?.latitude;
+  const workerLng = selectedWorker?.longitude ?? selectedWorker?.user?.longitude;
+
+  const liveDistance = useMemo(() => {
+    if (!selectedWorker) return null;
+    if (serviceCoordinates && isValidCoordinate(serviceCoordinates.latitude, serviceCoordinates.longitude)) {
+      return calculateHaversineDistance(
+        serviceCoordinates.latitude,
+        serviceCoordinates.longitude,
+        workerLat,
+        workerLng,
+      );
+    }
+    return selectedWorker.distance_km ?? null;
+  }, [selectedWorker, serviceCoordinates, workerLat, workerLng]);
+
   const loadCustomerBookings = useCallback(() => {
     api.customerBookings(session.accessToken).then((result) => setBookings(result.list)).catch(() => undefined);
   }, [session.accessToken]);
@@ -621,19 +718,25 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
   }, [loadCustomerBookings]);
 
   useEffect(() => {
-    const lat = session.user.latitude ? Number(session.user.latitude) : null;
-    const lng = session.user.longitude ? Number(session.user.longitude) : null;
+    const lat = customerLiveCoords?.latitude ?? (session.user.latitude ? Number(session.user.latitude) : null);
+    const lng = customerLiveCoords?.longitude ?? (session.user.longitude ? Number(session.user.longitude) : null);
+    const radius = typeof radiusKm === 'number' ? radiusKm : undefined;
+
     api
       .nearbyWorkers(
-        { category: selectedCategory, search, availableOnly, lat, lng },
+        { category: selectedCategory, search, availableOnly, lat, lng, radius },
         session.accessToken,
       )
       .then((result) => {
-        setWorkers(result.list);
-        setSelectedWorker((current) => current ?? result.list[0] ?? null);
+        let list = result.list;
+        if (nearbyFilter) {
+          list = [...list].sort((a, b) => (a.distance_km ?? 999999) - (b.distance_km ?? 999999));
+        }
+        setWorkers(list);
+        setSelectedWorker((current) => (current ? list.find((w) => w.id === current.id) ?? list[0] ?? null : list[0] ?? null));
       })
       .catch(() => notify('Could not load workers.', 'error'));
-  }, [availableOnly, notify, search, selectedCategory, session.accessToken, session.user.latitude, session.user.longitude]);
+  }, [availableOnly, customerLiveCoords, nearbyFilter, notify, radiusKm, search, selectedCategory, session.accessToken, session.user.latitude, session.user.longitude]);
 
   async function bookService(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -684,21 +787,40 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
       const coords = await requestBrowserLocation();
       setServiceCoordinates(coords);
       setServiceLocationSource('gps');
+      setCustomerLiveCoords(coords);
       setServiceLocationMessage('Finding your address...');
+
+      const newDistance = calculateHaversineDistance(
+        coords.latitude,
+        coords.longitude,
+        workerLat,
+        workerLng,
+      );
 
       try {
         const geo = await api.geocode({ latitude: coords.latitude, longitude: coords.longitude });
         if (geo.location_name) {
           setServiceAddress(geo.location_name);
-          setServiceLocationMessage('✓ Current service location captured');
+          setServiceLocationMessage(
+            newDistance != null
+              ? `✓ Current location captured • ${formatDistance(newDistance)}`
+              : '✓ Current service location captured',
+          );
         } else {
-          setServiceLocationMessage('✓ Current service location captured');
+          setServiceLocationMessage(
+            newDistance != null
+              ? `✓ Current location captured • ${formatDistance(newDistance)}`
+              : '✓ Current service location captured',
+          );
         }
       } catch {
-        setServiceLocationMessage('✓ Current service location captured');
+        setServiceLocationMessage(
+          newDistance != null
+            ? `✓ Current location captured • ${formatDistance(newDistance)}`
+            : '✓ Current service location captured',
+        );
       }
     } catch (err) {
-      // Keep existing saved or manual address on failure
       setServiceLocationMessage(
         err instanceof Error
           ? `${err.message} You can enter your address manually.`
@@ -706,6 +828,24 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
       );
     } finally {
       setIsCapturingLocation(false);
+    }
+  }
+
+  async function onAddressBlur() {
+    const text = serviceAddress.trim();
+    if (!text || serviceLocationSource === 'gps') return;
+    try {
+      const geo = await api.geocode({ location_name: text });
+      if (geo.latitude && geo.longitude) {
+        const coords = { latitude: geo.latitude, longitude: geo.longitude };
+        setServiceCoordinates(coords);
+        const dist = calculateHaversineDistance(coords.latitude, coords.longitude, workerLat, workerLng);
+        setServiceLocationMessage(
+          dist != null ? `✓ Address located • ${formatDistance(dist)}` : '✓ Address located',
+        );
+      }
+    } catch {
+      // Keep manual address without failure
     }
   }
 
@@ -728,8 +868,38 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
         </div>
 
         <div className="category-row">
-          <button type="button" className={!selectedCategory ? 'chip active' : 'chip'} onClick={() => setSelectedCategory('')}>
+          <button
+            type="button"
+            className={!selectedCategory && !nearbyFilter ? 'chip active' : 'chip'}
+            onClick={() => {
+              setSelectedCategory('');
+              setNearbyFilter(false);
+              setRadiusKm('');
+            }}
+          >
             <LayoutDashboard size={18} /> All
+          </button>
+          <button
+            type="button"
+            className={nearbyFilter ? 'chip active nearby-active' : 'chip nearby-chip'}
+            onClick={async () => {
+              if (!nearbyFilter) {
+                if (!customerLiveCoords) {
+                  try {
+                    const coords = await requestBrowserLocation();
+                    setCustomerLiveCoords(coords);
+                  } catch {
+                    notify('Enable location to sort workers by nearest distance.');
+                  }
+                }
+                setNearbyFilter(true);
+              } else {
+                setNearbyFilter(false);
+                setRadiusKm('');
+              }
+            }}
+          >
+            <Navigation size={18} /> Nearby
           </button>
           {categories.slice(0, 6).map((category) => (
             <button
@@ -742,6 +912,47 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
             </button>
           ))}
         </div>
+
+        {nearbyFilter && (
+          <div className="nearby-filter-bar">
+            <span className="nearby-label">📍 Radius:</span>
+            <button
+              type="button"
+              className={radiusKm === '' ? 'radius-pill active' : 'radius-pill'}
+              onClick={() => setRadiusKm('')}
+            >
+              All Nearby
+            </button>
+            <button
+              type="button"
+              className={radiusKm === 5 ? 'radius-pill active' : 'radius-pill'}
+              onClick={() => setRadiusKm(5)}
+            >
+              &lt; 5 km
+            </button>
+            <button
+              type="button"
+              className={radiusKm === 10 ? 'radius-pill active' : 'radius-pill'}
+              onClick={() => setRadiusKm(10)}
+            >
+              &lt; 10 km
+            </button>
+            <button
+              type="button"
+              className={radiusKm === 25 ? 'radius-pill active' : 'radius-pill'}
+              onClick={() => setRadiusKm(25)}
+            >
+              &lt; 25 km
+            </button>
+            <button
+              type="button"
+              className={radiusKm === 50 ? 'radius-pill active' : 'radius-pill'}
+              onClick={() => setRadiusKm(50)}
+            >
+              &lt; 50 km
+            </button>
+          </div>
+        )}
 
         <div className="searchbar">
           <Search />
@@ -770,7 +981,7 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
                   </small>
                   {worker.distance_km != null && (
                     <small className="worker-dist">
-                      • {worker.distance_km} km away
+                      • {formatDistance(worker.distance_km)}
                     </small>
                   )}
                 </div>
@@ -782,7 +993,7 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
               </div>
             </button>
           ))}
-          {!workers.length && <EmptyState title="No workers found" text="Try a different search or category." />}
+          {!workers.length && <EmptyState title="No workers found" text="Try a different search, category, or radius." />}
         </div>
       </section>
 
@@ -801,13 +1012,22 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
               <span><ShieldCheck /> {selectedWorker.experience_years}+ years experience</span>
               <span>
                 <MapPin /> {selectedWorker.location_name || selectedWorker.user.location || 'Service area available'}
-                {selectedWorker.distance_km != null ? ` • ${selectedWorker.distance_km} km away` : ''}
+                {liveDistance != null ? ` • ${formatDistance(liveDistance)}` : ''}
               </span>
               <span><CheckCircle2 /> {selectedWorker.is_online ? 'Available now' : 'Currently offline'}</span>
             </div>
             <p className="muted">{selectedWorker.bio || 'Skilled professional ready for everyday tasks and larger home projects.'}</p>
             <form className="form-stack compact" onSubmit={bookService}>
               <h3>Book service</h3>
+              {liveDistance != null && (
+                <div className="service-distance-callout">
+                  <Navigation size={16} />
+                  <div className="service-distance-text">
+                    <span>Distance from worker</span>
+                    <strong>{formatDistance(liveDistance)}</strong>
+                  </div>
+                </div>
+              )}
               <Field label="Schedule" name="scheduled_at" type="datetime-local" required />
               <label className="field">
                 <span>Address</span>
@@ -821,6 +1041,7 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
                     setServiceLocationSource('manual');
                     setServiceLocationMessage(val.trim() ? '✓ Address manually entered' : '');
                   }}
+                  onBlur={onAddressBlur}
                   placeholder="e.g. Madhapur, Hyderabad"
                   required
                 />
@@ -856,7 +1077,33 @@ function CustomerDashboard({ session, notify }: ScreenProps) {
         <PanelHeader title="My bookings" action="View all" onAction={() => navigate('/bookings')} />
         <div className="mini-list">
           {bookings.slice(0, 3).map((booking) => (
-            <BookingRow key={booking.id} booking={booking} />
+            <div key={booking.id} className="recent-booking-item">
+              <BookingRow booking={booking} />
+              {['requested', 'accepted', 'on_the_way', 'in_progress'].includes(booking.status) && (
+                <div className="booking-quick-actions">
+                  <button
+                    type="button"
+                    className="danger-button small"
+                    onClick={async () => {
+                      const isPending = booking.status === 'requested';
+                      const msg = isPending
+                        ? `Cancel request sent to ${booking.worker.user.username}?`
+                        : `Cancel booking with ${booking.worker.user.username}?`;
+                      if (!window.confirm(msg)) return;
+                      try {
+                        await api.cancelBooking(session.accessToken, booking.id);
+                        loadCustomerBookings();
+                        notify('Booking request cancelled.');
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : 'Could not cancel booking.', 'error');
+                      }
+                    }}
+                  >
+                    {booking.status === 'requested' ? 'Cancel request' : 'Cancel booking'}
+                  </button>
+                </div>
+              )}
+            </div>
           ))}
           {!bookings.length && <EmptyState title="No bookings yet" text="Choose a worker and schedule your first service." />}
         </div>
@@ -1340,6 +1587,29 @@ function BookingsScreen({ session, notify }: ScreenProps) {
     }
   }
 
+  async function cancelCustomerBooking(booking: Booking) {
+    const isPending = booking.status === 'requested';
+    const message = isPending
+      ? `Are you sure you want to cancel the request sent to ${booking.worker.user.username}?`
+      : `Are you sure you want to cancel your booking with ${booking.worker.user.username}?`;
+    if (!window.confirm(message)) return;
+    setUpdatingBookingId(booking.id);
+    try {
+      const updated = await api.cancelBooking(session.accessToken, booking.id);
+      setBookings((current) =>
+        current.map((currentBooking) =>
+          currentBooking.id === booking.id ? updated : currentBooking,
+        ),
+      );
+      loadBookings();
+      notify('Booking request cancelled.');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not cancel booking.', 'error');
+    } finally {
+      setUpdatingBookingId(null);
+    }
+  }
+
   async function openDirections(booking: Booking) {
     const destinationLatitude = Number(booking.service_latitude);
     const destinationLongitude = Number(booking.service_longitude);
@@ -1414,6 +1684,20 @@ function BookingsScreen({ session, notify }: ScreenProps) {
             <article key={booking.id} className="booking-detail-card">
               <BookingRow booking={booking} />
               <div className="button-row booking-actions">
+                {['requested', 'accepted', 'on_the_way', 'in_progress'].includes(booking.status) && (
+                  <button
+                    type="button"
+                    className="danger-button"
+                    disabled={updatingBookingId === booking.id}
+                    onClick={() => cancelCustomerBooking(booking)}
+                  >
+                    {updatingBookingId === booking.id
+                      ? 'Cancelling...'
+                      : booking.status === 'requested'
+                      ? 'Cancel Request'
+                      : 'Cancel Booking'}
+                  </button>
+                )}
                 {booking.status === 'completed' && !booking.has_review && (
                   <button type="button" onClick={() => setReviewingId(booking.id)}>Review</button>
                 )}

@@ -637,6 +637,7 @@ def _haversine_km(lat1, lon1, lat2, lon2):
             * math.cos(math.radians(float(lat2)))
             * math.sin(dlon / 2.0) ** 2
         )
+        a = min(1.0, max(0.0, a))
         c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
         return round(r * c, 2)
     except (ValueError, TypeError):

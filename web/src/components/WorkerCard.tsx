@@ -1,4 +1,5 @@
 import type { WorkerProfile } from '../types';
+import { formatDistance } from '../utils/location';
 import { RatingStars } from './RatingStars';
 
 interface WorkerCardProps {
@@ -39,7 +40,7 @@ export function WorkerCard({ worker, isSelected, onSelect }: WorkerCardProps) {
             </span>
             {worker.distance_km != null && (
               <span className="distance-badge">
-                📍 {worker.distance_km} km away
+                📍 {formatDistance(worker.distance_km)}
               </span>
             )}
           </div>
